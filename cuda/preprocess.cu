@@ -155,4 +155,3 @@ void launch_preprocess(
         output_size
     );
 }
-W

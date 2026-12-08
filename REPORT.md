@@ -24,17 +24,33 @@ Aceste rezultate nu sunt benchmark-ul Jetson și nu pot demonstra speedup-ul Ten
 
 | Etapă | Stare verificată în repository | Ce mai lipsește |
 |---|---|---|
-| 1. Mediu și prima detecție | Structura Git, scriptul de verificare, raportul `results/environment.json` și imaginea `results/first_detection.jpg` există. Raportul identifică Windows, PyTorch CPU și lipsa CUDA/TensorRT/NVCC. | Confirmarea mediului Jetson și rularea demonstrativă pe Jetson nu pot fi certificate de pe acest calculator. |
-| 2. Model de referință | Modelul `.pt`, exportul `.onnx`, scripturile de export/test/build, setul fix de 500 de imagini și rezultate PyTorch/ONNX există. | Nu există motoare `.engine` TensorRT în checkout, deci FP32/FP16 nu au fost validate aici. |
-| 3. Integrare TensorRT | Există scriptul de build și comparații PyTorch/ONNX. Scripturile de comparație acceptă acum mai multe modele candidate, inclusiv motoare TensorRT. | Comparațiile TensorRT, măsurătorile și validarea acurateței rămân de rulat după build-ul motoarelor pe Jetson. |
-| 4. Optimizare CUDA | Există kernelurile CUDA pentru preprocesare și decodare. | Kernelurile nu sunt încă legate într-o aplicație TensorRT/CUDA; lipsesc build-ul CUDA, testele de echivalență și măsurătorile end-to-end. NMS GPU și transferurile optimizate sunt opționale. |
-| 5. Testare și documentare | Există benchmark-ul Jetson și generatorul de raport cu CSV și grafice de latență/FPS; generatorul produce și sumar/grafic pentru comparația acurateței dacă există comparații. Benchmark-ul colectează RAM sistem prin `tegrastats`. README-ul documentează comenzile. | Benchmark-ul final, măsurătorile RAM pe Jetson, CSV-urile/graficele finale și demonstrația nu sunt încă produse. Etapa este planificată pentru 9–16 decembrie. |
+| 1. Mediu și prima detecție | Există captura istorică `results/environment.json`; mediul PC curent cu CUDA și NVIDIA este în `results/nvidia_pc_gpu_environment.json`. | Confirmarea mediului și demonstrația pe Jetson rămân de făcut pe placă. |
+| 2. Model de referință | Există scripturile de export/test/build și rezultate comparative istorice. În checkout este `yolov8n.pt`, nu `yolo26n.pt`; modelul ONNX YOLO26n și setul fix `datasets/benchmark_images/` lipsesc. | Pregătirea artefactelor și verificarea motoarelor TensorRT FP32/FP16 pe Jetson. |
+| 3. Integrare TensorRT | Există scripturile pentru build și comparații, dar nu există motoare `.engine` în checkout. | Comparațiile TensorRT și validarea acurateței pe datasetul fix trebuie rulate după build pe Jetson. |
+| 4. Optimizare CUDA | Ambele fișiere `.cu` au fost compilate pentru `sm_75`, iar smoke testul GPU pentru preprocesare și decodare a trecut pe GTX 1660 SUPER. | Kernelurile nu sunt conectate la un executabil TensorRT/CUDA; echivalența completă și măsurătorile end-to-end rămân de făcut. NMS GPU și transferurile optimizate sunt opționale. |
+| 5. Testare și documentare | Benchmark-ul PyTorch CUDA FP32 pe PC a rulat pe cele două imagini demonstrative. Există benchmark-ul Jetson și generatorul său de raport cu CSV/grafice; RAM Jetson se măsoară prin `tegrastats`. | Benchmark-ul final TensorRT, măsurătorile RAM pe Jetson și artefactele comparative complete încă lipsesc. |
+
+### Rezultate suplimentare pe GPU desktop (8 decembrie)
+
+Test efectuat pe NVIDIA GeForce GTX 1660 SUPER (compute capability 7.5), PyTorch 2.11.0+cu128,
+CUDA runtime 12.8, YOLO26n FP32 la 640 px. Pentru fiecare dintre cele două imagini s-au făcut
+5 warm-up-uri și 30 de măsurători. Latența totală include apelul Ultralytics, preprocesarea,
+transferurile și inferența; latența inference este cea raportată de Ultralytics.
+
+| Imagine | Latență totală medie | Latență inferență medie | FPS | Detectări |
+|---|---:|---:|---:|---:|
+| `bus.jpg` | 16.148 ms | 8.915 ms | 61.926 | 5 |
+| `zidane.jpg` | 14.846 ms | 9.228 ms | 67.359 | 3 |
+
+CSV-ul brut este `results/nvidia_pc_gpu_benchmark.csv`, iar configurația mediului este
+`results/nvidia_pc_gpu_environment.json`. Kernelurile CUDA au trecut testul GPU minimal
+`tests/cuda_kernel_smoke_test.cu`; `cuda/preprocess.cu` a fost reparat pentru compilare prin
+eliminarea unui caracter `W` rămas la finalul fișierului.
 
 ### Limitările dovezilor curente
 
-- `results/environment.json` este o captură Windows: `cuda_available=false`, TensorRT și `nvcc` indisponibile.
-- Captura locală folosește Python 3.13.7, în timp ce README-ul indică Python 3.10/3.11 pentru mediul Jetson; mediul de pe placă trebuie verificat separat.
-- `results/yolo26_benchmark_results.csv` conține două imagini de demonstrație pe CPU, nu măsurători Jetson.
+- `results/environment.json` rămâne captura istorică Windows/CPU; testul GPU desktop curent este descris separat în fișierul de mediu NVIDIA.
+- `results/nvidia_pc_gpu_benchmark.csv` conține doar două imagini demonstrative; setul de 500 de imagini lipsește din checkout.
 - Fișierele comparative existente sunt PyTorch vs ONNX. Nu există rezultate TensorRT curente.
 - Nu se poate construi ori valida integrarea CUDA/TensorRT aici; orice concluzie de performanță pe Jetson trebuie să provină din rularea pe placă.
 - Metrica `peak_system_ram_delta_mb` este bazată pe citiri RAM ale întregului Jetson la interval de o secundă; include activitatea altor procese și trebuie interpretată ca estimare comparativă, nu ca utilizare izolată a procesului.
@@ -55,4 +71,4 @@ Memoria se colectează prin `tegrastats` ca vârf de RAM sistem peste nivelul in
 
 ## Concluzie provizorie
 
-Modelul de referință, datasetul și instrumentele de comparație sunt pregătite. Pipeline-ul CUDA nu este încă integrat în aplicație, iar rezultatele finale TensorRT și CUDA trebuie produse și validate pe Jetson. Până atunci, proiectul nu îndeplinește integral etapele 3–5.
+Scripturile de test și kernelurile CUDA au fost validate separat pe GPU-ul desktop, dar modelul YOLO26n și datasetul fix de benchmark lipsesc din checkout. Pipeline-ul CUDA nu este integrat în aplicația TensorRT; rezultatele finale TensorRT și măsurătorile Jetson trebuie produse și validate pe placă. Până atunci, etapele 2–5 nu sunt completate.

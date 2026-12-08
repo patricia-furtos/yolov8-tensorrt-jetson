@@ -77,7 +77,9 @@ Kernelurile din `cuda/preprocess.cu` și `cuda/postprocess.cu` implementează pr
 executabil care să le conecteze la contextul TensorRT, să gestioneze buffer-ele și să valideze rezultatele
 față de pipeline-ul Ultralytics.
 
-Build-ul și integrarea trebuie realizate pe Jetson cu NVCC. Kernelurile nu depind de PyTorch.
+Kernelurile pot fi compilate și verificate separat pe un PC cu GPU CUDA compatibil și NVCC.
+Integrarea cu TensorRT și benchmark-ul final trebuie realizate pe Jetson cu versiunile potrivite
+de JetPack. Kernelurile nu depind de PyTorch.
 
 ## Etapa 5 - benchmark final
 
@@ -97,6 +99,29 @@ Sumarul numeric al acurateței este salvat în `results/final_accuracy_summary.c
 Benchmark-ul cere ambele motoare TensorRT în configurația implicită; construiește orice motor lipsă
 în etapa 2 înainte de rularea finală.
 
-## Importante
+## Teste rapide pe PC cu GPU NVIDIA
 
-Benchmark-ul final trebuie executat pe Jetson. În această sesiune Windows nu sunt disponibile Jetson, TensorRT și GPU CUDA, iar scriptul oprește execuția dacă `torch.cuda` nu este disponibil.
+Acest benchmark separat rulează YOLO26n FP32 prin PyTorch CUDA pe imaginile din `datasets/test_images`.
+Instalează PyTorch cu suport CUDA pentru sistemul PC-ului, apoi dependențele proiectului și rulează:
+
+```bash
+python scripts/benchmark_nvidia_pc_yolo26.py --model yolo26n.pt
+```
+
+Implicit, se fac 5 rulări de warm-up și 30 de măsurători pentru fiecare imagine. CSV-ul și detaliile
+mediului GPU sunt salvate în `results/nvidia_pc_gpu_benchmark.csv` și
+`results/nvidia_pc_gpu_environment.json`. Aceste măsurători nu înlocuiesc benchmark-ul Jetson și
+nu includ TensorRT sau RAM-ul întregului sistem.
+
+Pe GTX 1660 (compute capability `sm_75`), smoke testul kernelurilor CUDA poate fi compilat și rulat astfel:
+
+```bash
+nvcc -arch=sm_75 tests/cuda_kernel_smoke_test.cu -o /tmp/cuda_kernel_smoke_test
+/tmp/cuda_kernel_smoke_test
+```
+
+## Limitări
+
+Benchmark-ul final cu TensorRT FP32/FP16 și măsurarea RAM prin `tegrastats` trebuie executate pe Jetson.
+Rezultatele obținute pe PC sunt doar măsurători exploratorii pentru GPU-ul desktop și nu pot fi
+comparabile direct cu cele de pe Jetson.
