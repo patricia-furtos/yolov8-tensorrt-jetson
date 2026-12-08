@@ -1,0 +1,102 @@
+# YOLO26n TensorRT pe Jetson Orin Nano
+
+Acest proiect compară inferența YOLO26n în PyTorch FP32, ONNX și TensorRT FP32/FP16 pe NVIDIA Jetson Orin Nano.
+
+## Structura proiectului
+
+- `scripts/` - export, comparații, verificare și benchmark
+- `cuda/` - preprocesare și decodare CUDA
+- `datasets/benchmark_images/` - setul fix de 500 de imagini
+- `datasets/test_images/` - imagini rapide pentru demonstrație
+- `results/` - CSV-uri, grafice și rezultate de detecție
+
+## Cerințe pe Jetson
+
+- JetPack cu CUDA și TensorRT
+- `tegrastats` disponibil (inclus cu JetPack) pentru măsurarea RAM
+- Python 3.10/3.11
+- PyTorch CUDA
+- Ultralytics
+- ONNX
+- Matplotlib
+
+PyTorch CUDA și TensorRT Python trebuie să corespundă versiunii JetPack și se instalează
+conform pachetelor NVIDIA pentru Jetson; nu sunt fixate în `requirements.txt`.
+Mediul virtual trebuie să poată vedea aceste pachete de sistem.
+
+Pe Jetson se poate instala proiectul cu:
+
+```bash
+python3 -m venv --system-site-packages .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+## Etapa 1 - verificarea mediului
+
+```bash
+python scripts/verify_environment.py
+python scripts/first_detection_yolo26.py
+```
+
+Livrabile: `results/environment.json`, prima detectare și mediul verificat.
+
+## Etapa 2 - export și modelul de referință
+
+```bash
+python scripts/export_onnx_yolo26.py
+python scripts/test_onnx_yolo26.py
+python scripts/build_tensorrt_yolo26.py --precision both
+```
+
+Motorul FP32 este `yolo26n_fp32.engine`; motorul FP16 este `yolo26n_fp16.engine`.
+
+## Etapa 3 - comparația preciziei
+
+```bash
+python scripts/compare_predictions_yolo26.py --candidates yolo26n.onnx
+python scripts/compare_boxes_yolo26.py --candidates yolo26n.onnx
+python scripts/compare_pytorch_onnx_yolo26.py
+```
+
+Rezultatele sunt salvate în `results/prediction_comparison.csv` și `results/box_comparison.csv`.
+Aceleași scripturi acceptă modelele TensorRT; după construirea motoarelor, compară toate variantele
+pe același set de imagini:
+
+```bash
+python scripts/compare_predictions_yolo26.py --candidates yolo26n.onnx yolo26n_fp32.engine yolo26n_fp16.engine
+python scripts/compare_boxes_yolo26.py --candidates yolo26n.onnx yolo26n_fp32.engine yolo26n_fp16.engine
+```
+
+Opțiunile `--reference`, `--image-dir` și `--output` permit schimbarea referinței, setului și fișierului rezultat.
+
+## Etapa 4 - pipeline CUDA
+
+Kernelurile din `cuda/preprocess.cu` și `cuda/postprocess.cu` implementează preprocesarea letterbox CHW
+și decodarea candidaților YOLO pe GPU. Sunt însă implementări izolate: proiectul nu include încă un
+executabil care să le conecteze la contextul TensorRT, să gestioneze buffer-ele și să valideze rezultatele
+față de pipeline-ul Ultralytics.
+
+Build-ul și integrarea trebuie realizate pe Jetson cu NVCC. Kernelurile nu depind de PyTorch.
+
+## Etapa 5 - benchmark final
+
+```bash
+python scripts/benchmark_jetson_yolo26.py
+python scripts/generate_final_report.py
+```
+
+Scriptul măsoară preprocesarea, inferența, postprocesarea, latența end-to-end, FPS și numărul mediu de detectări.
+Memoria este estimată ca vârful creșterii RAM raportate de `tegrastats` față de valoarea inițială,
+pentru a include și alocările TensorRT care nu apar în allocatorul PyTorch. Este o măsurare a întregului
+sistem Jetson, nu o măsurare izolată per proces.
+Raportul final este scris în `results/final_benchmark_summary.csv`, împreună cu graficele
+`latency_comparison.png`, `fps_comparison.png` și, dacă există comparații, `accuracy_comparison.png`.
+Sumarul numeric al acurateței este salvat în `results/final_accuracy_summary.csv`.
+
+Benchmark-ul cere ambele motoare TensorRT în configurația implicită; construiește orice motor lipsă
+în etapa 2 înainte de rularea finală.
+
+## Importante
+
+Benchmark-ul final trebuie executat pe Jetson. În această sesiune Windows nu sunt disponibile Jetson, TensorRT și GPU CUDA, iar scriptul oprește execuția dacă `torch.cuda` nu este disponibil.

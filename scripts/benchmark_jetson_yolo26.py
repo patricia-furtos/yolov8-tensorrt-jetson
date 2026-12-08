@@ -1,6 +1,10 @@
 
 import argparse
 import csv
+import re
+import shutil
+import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -14,6 +18,7 @@ REPEATS = 3
 
 IMAGE_DIR = Path("datasets/benchmark_images")
 RESULTS_DIR = Path("results")
+RAM_PATTERN = re.compile(r"\bRAM\s+(\d+)\s*/\s*\d+\s*MB\b")
 
 MODELS = [
     ("PyTorch FP32", "yolo26n.pt"),
@@ -24,6 +29,68 @@ MODELS = [
 
 def synchronize():
     torch.cuda.synchronize()
+
+
+def parse_tegrastats_ram_mb(line):
+    match = RAM_PATTERN.search(line)
+    return int(match.group(1)) if match else None
+
+
+class TegraStatsMonitor:
+    def __init__(self):
+        executable = shutil.which("tegrastats")
+        if executable is None:
+            raise RuntimeError("tegrastats nu este disponibil pe acest Jetson.")
+
+        self._process = subprocess.Popen(
+            [executable, "--interval", "1000"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+        )
+        self._lock = threading.Lock()
+        self._samples = []
+        self._reader = threading.Thread(target=self._read_samples, daemon=True)
+        self._reader.start()
+
+        deadline = time.monotonic() + 6
+        while time.monotonic() < deadline:
+            with self._lock:
+                if self._samples:
+                    self._baseline_mb = self._samples[0]
+                    break
+            time.sleep(0.05)
+        else:
+            self.close()
+            raise RuntimeError("tegrastats nu a furnizat o citire RAM valida.")
+
+    def _read_samples(self):
+        if self._process.stdout is None:
+            return
+        for line in self._process.stdout:
+            used_mb = parse_tegrastats_ram_mb(line)
+            if used_mb is not None:
+                with self._lock:
+                    self._samples.append(used_mb)
+
+    def peak_delta_mb(self):
+        with self._lock:
+            if not self._samples:
+                raise RuntimeError("Nu s-au putut colecta masuratorile RAM tegrastats.")
+            return max(self._samples) - self._baseline_mb
+
+    def close(self):
+        if self._process.poll() is None:
+            self._process.terminate()
+            try:
+                self._process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self._process.kill()
+                self._process.wait()
+        self._reader.join(timeout=3)
 
 
 def get_images():
@@ -60,71 +127,78 @@ def benchmark_model(model_name, model_path, images):
     print(f"Fisier: {model_path}")
     print(f"{'=' * 50}")
 
-    model = YOLO(model_path, task="detect")
+    memory_monitor = TegraStatsMonitor()
+    try:
+        model = YOLO(model_path, task="detect")
 
-    # Warmup
-    print(f"Warmup: {WARMUP_RUNS} executii...")
+        # Warmup
+        print(f"Warmup: {WARMUP_RUNS} executii...")
 
-    for _ in range(WARMUP_RUNS):
-        run_prediction(model, images[0])
-        synchronize()
-
-    total_times = []
-    inference_times = []
-    preprocess_times = []
-    postprocess_times = []
-    detection_counts = []
-
-    # Benchmark
-    total_runs = len(images) * REPEATS
-    current_run = 0
-
-    print(f"Benchmark: {len(images)} imagini x {REPEATS} repetari")
-
-    for image_path in images:
-        for _ in range(REPEATS):
+        for _ in range(WARMUP_RUNS):
+            run_prediction(model, images[0])
             synchronize()
-            start = time.perf_counter()
 
-            result = run_prediction(model, image_path)
+        total_times = []
+        inference_times = []
+        preprocess_times = []
+        postprocess_times = []
+        detection_counts = []
 
-            synchronize()
-            end = time.perf_counter()
+        # Benchmark
+        total_runs = len(images) * REPEATS
+        current_run = 0
 
-            total_ms = (end - start) * 1000
+        print(f"Benchmark: {len(images)} imagini x {REPEATS} repetari")
 
-            total_times.append(total_ms)
+        for image_path in images:
+            for _ in range(REPEATS):
+                synchronize()
+                start = time.perf_counter()
 
-            speed = result.speed
+                result = run_prediction(model, image_path)
 
-            preprocess_times.append(speed["preprocess"])
-            inference_times.append(speed["inference"])
-            postprocess_times.append(speed["postprocess"])
+                synchronize()
+                end = time.perf_counter()
 
-            detection_counts.append(len(result.boxes))
+                total_ms = (end - start) * 1000
 
-            current_run += 1
+                total_times.append(total_ms)
 
-        if current_run % 150 == 0 or current_run == total_runs:
-            print(f"Progres: {current_run}/{total_runs}")
+                speed = result.speed
 
-    avg_total = sum(total_times) / len(total_times)
-    avg_inference = sum(inference_times) / len(inference_times)
-    avg_preprocess = sum(preprocess_times) / len(preprocess_times)
-    avg_postprocess = sum(postprocess_times) / len(postprocess_times)
-    avg_detections = sum(detection_counts) / len(detection_counts)
+                preprocess_times.append(speed["preprocess"])
+                inference_times.append(speed["inference"])
+                postprocess_times.append(speed["postprocess"])
 
-    fps_total = 1000 / avg_total
-    fps_inference = 1000 / avg_inference
+                detection_counts.append(len(result.boxes))
 
-    print(f"\nRezultate {model_name}")
-    print(f"Total latency: {avg_total:.2f} ms")
-    print(f"Inference latency: {avg_inference:.2f} ms")
-    print(f"Preprocessing: {avg_preprocess:.2f} ms")
-    print(f"Postprocessing: {avg_postprocess:.2f} ms")
-    print(f"FPS total: {fps_total:.2f}")
-    print(f"FPS inference: {fps_inference:.2f}")
-    print(f"Average detections: {avg_detections:.2f}")
+                current_run += 1
+
+            if current_run % 150 == 0 or current_run == total_runs:
+                print(f"Progres: {current_run}/{total_runs}")
+
+        avg_total = sum(total_times) / len(total_times)
+        avg_inference = sum(inference_times) / len(inference_times)
+        avg_preprocess = sum(preprocess_times) / len(preprocess_times)
+        avg_postprocess = sum(postprocess_times) / len(postprocess_times)
+        avg_detections = sum(detection_counts) / len(detection_counts)
+        memory_monitor.close()
+        peak_system_ram_delta_mb = memory_monitor.peak_delta_mb()
+
+        fps_total = 1000 / avg_total
+        fps_inference = 1000 / avg_inference
+
+        print(f"\nRezultate {model_name}")
+        print(f"Total latency: {avg_total:.2f} ms")
+        print(f"Inference latency: {avg_inference:.2f} ms")
+        print(f"Preprocessing: {avg_preprocess:.2f} ms")
+        print(f"Postprocessing: {avg_postprocess:.2f} ms")
+        print(f"FPS total: {fps_total:.2f}")
+        print(f"FPS inference: {fps_inference:.2f}")
+        print(f"Average detections: {avg_detections:.2f}")
+        print(f"Peak system RAM delta: {peak_system_ram_delta_mb:.2f} MB")
+    finally:
+        memory_monitor.close()
 
     del model
     torch.cuda.empty_cache()
@@ -142,6 +216,7 @@ def benchmark_model(model_name, model_path, images):
         "fps_total": round(fps_total, 3),
         "fps_inference": round(fps_inference, 3),
         "average_detections": round(avg_detections, 3),
+        "peak_system_ram_delta_mb": round(peak_system_ram_delta_mb, 3),
     }
 
 
@@ -180,8 +255,10 @@ def main():
         model_name, model_path = selected_models[key]
 
         if not Path(model_path).exists():
-            print(f"\nLipseste {model_path}. Sar peste acest model.")
-            continue
+            raise FileNotFoundError(
+                f"Lipseste modelul cerut {model_path}. Construieste-l sau "
+                "selecteaza explicit doar variantele disponibile."
+            )
 
         result = benchmark_model(model_name, model_path, images)
         results.append(result)

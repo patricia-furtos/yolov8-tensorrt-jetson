@@ -1,79 +1,115 @@
 
-from pathlib import Path
-from ultralytics import YOLO
+import argparse
 import csv
+from pathlib import Path
 
-pytorch_model = YOLO("yolo26n.pt")
-onnx_model = YOLO("yolo26n.onnx")
+from ultralytics import YOLO
 
-images = sorted(Path("datasets/benchmark_images").glob("*.jpg"))
 
-output_file = "results/prediction_comparison.csv"
+def compare(
+    reference_path: Path,
+    candidate_paths: list[Path],
+    image_dir: Path,
+    output_path: Path,
+) -> None:
+    reference_model = YOLO(str(reference_path), task="detect")
+    images = sorted(image_dir.glob("*.jpg"))
 
-rows = []
+    if not images:
+        raise FileNotFoundError(f"Nu exista imagini JPG in {image_dir}.")
 
-for index, image in enumerate(images, start=1):
+    rows = []
 
-    pytorch_results = pytorch_model.predict(
-        str(image), imgsz=640, verbose=False
-    )[0]
+    for candidate_path in candidate_paths:
+        candidate_model = YOLO(str(candidate_path), task="detect")
+        candidate_rows = []
 
-    onnx_results = onnx_model.predict(
-        str(image), imgsz=640, verbose=False
-    )[0]
+        for index, image in enumerate(images, start=1):
+            reference_results = reference_model.predict(
+                str(image), imgsz=640, conf=0.25, iou=0.7, verbose=False
+            )[0]
+            candidate_results = candidate_model.predict(
+                str(image), imgsz=640, conf=0.25, iou=0.7, verbose=False
+            )[0]
 
-    pytorch_boxes = pytorch_results.boxes
-    onnx_boxes = onnx_results.boxes
+            reference_boxes = reference_results.boxes
+            candidate_boxes = candidate_results.boxes
+            reference_classes = reference_boxes.cls.cpu().tolist()
+            candidate_classes = candidate_boxes.cls.cpu().tolist()
+            reference_conf = reference_boxes.conf.cpu().tolist()
+            candidate_conf = candidate_boxes.conf.cpu().tolist()
 
-    pytorch_classes = pytorch_boxes.cls.cpu().tolist()
-    onnx_classes = onnx_boxes.cls.cpu().tolist()
+            reference_counts = {}
+            candidate_counts = {}
+            for cls in reference_classes:
+                name = reference_results.names[int(cls)]
+                reference_counts[name] = reference_counts.get(name, 0) + 1
+            for cls in candidate_classes:
+                name = candidate_results.names[int(cls)]
+                candidate_counts[name] = candidate_counts.get(name, 0) + 1
 
-    pytorch_conf = pytorch_boxes.conf.cpu().tolist()
-    onnx_conf = onnx_boxes.conf.cpu().tolist()
+            row = [
+                image.name,
+                str(reference_path),
+                str(candidate_path),
+                len(reference_boxes),
+                len(candidate_boxes),
+                reference_counts == candidate_counts,
+                sum(reference_conf) / len(reference_conf) if reference_conf else 0,
+                sum(candidate_conf) / len(candidate_conf) if candidate_conf else 0,
+            ]
+            rows.append(row)
+            candidate_rows.append(row)
 
-    pytorch_counts = {}
-    onnx_counts = {}
+            if index % 50 == 0:
+                print(f"{candidate_path}: comparate {index}/{len(images)}")
 
-    for cls in pytorch_classes:
-        name = pytorch_results.names[int(cls)]
-        pytorch_counts[name] = pytorch_counts.get(name, 0) + 1
+        same_count = sum(row[5] for row in candidate_rows)
+        print(
+            f"{candidate_path}: clase și număr identice pentru "
+            f"{same_count}/{len(candidate_rows)} imagini "
+            f"({same_count / len(candidate_rows) * 100:.2f}%)."
+        )
 
-    for cls in onnx_classes:
-        name = onnx_results.names[int(cls)]
-        onnx_counts[name] = onnx_counts.get(name, 0) + 1
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("w", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file)
+        writer.writerow([
+            "Image",
+            "Reference model",
+            "Candidate model",
+            "Reference detections",
+            "Candidate detections",
+            "Same classes and counts",
+            "Reference average confidence",
+            "Candidate average confidence",
+        ])
+        writer.writerows(rows)
 
-    same_classes = pytorch_counts == onnx_counts
+    print(f"CSV salvat: {output_path}")
 
-    rows.append([
-        image.name,
-        len(pytorch_boxes),
-        len(onnx_boxes),
-        same_classes,
-        sum(pytorch_conf) / len(pytorch_conf) if pytorch_conf else 0,
-        sum(onnx_conf) / len(onnx_conf) if onnx_conf else 0
-    ])
 
-    if index % 50 == 0:
-        print(f"Comparate: {index}/{len(images)}")
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Compare YOLO26n detections against a reference model."
+    )
+    parser.add_argument("--reference", type=Path, default=Path("yolo26n.pt"))
+    parser.add_argument(
+        "--candidates",
+        nargs="+",
+        type=Path,
+        default=[Path("yolo26n.onnx")],
+    )
+    parser.add_argument(
+        "--image-dir", type=Path, default=Path("datasets/benchmark_images")
+    )
+    parser.add_argument(
+        "--output", type=Path, default=Path("results/prediction_comparison.csv")
+    )
+    args = parser.parse_args()
 
-with open(output_file, "w", newline="", encoding="utf-8") as file:
-    writer = csv.writer(file)
+    compare(args.reference, args.candidates, args.image_dir, args.output)
 
-    writer.writerow([
-        "Image",
-        "PyTorch detections",
-        "ONNX detections",
-        "Same classes and counts",
-        "PyTorch average confidence",
-        "ONNX average confidence"
-    ])
 
-    writer.writerows(rows)
-
-same_count = sum(1 for row in rows if row[3])
-
-print("\nCOMPARATIE FINALA")
-print(f"Total imagini: {len(rows)}")
-print(f"Imagini cu aceleasi clase si numere: {same_count}")
-print(f"Procent: {same_count / len(rows) * 100:.2f}%")
-print(f"CSV salvat: {output_file}")
+if __name__ == "__main__":
+    main()

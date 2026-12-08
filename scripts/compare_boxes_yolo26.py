@@ -1,13 +1,11 @@
 
-from pathlib import Path
-from ultralytics import YOLO
+import argparse
 import csv
+from pathlib import Path
+
 import numpy as np
+from ultralytics import YOLO
 
-pytorch_model = YOLO("yolo26n.pt")
-onnx_model = YOLO("yolo26n.onnx")
-
-images = sorted(Path("datasets/benchmark_images").glob("*.jpg"))
 
 def calculate_iou(box1, box2):
     x1 = max(box1[0], box2[0])
@@ -25,82 +23,129 @@ def calculate_iou(box1, box2):
     return intersection / union if union > 0 else 0
 
 
-rows = []
-total_matches = 0
-total_boxes = 0
-all_ious = []
+def compare(
+    reference_path: Path,
+    candidate_paths: list[Path],
+    image_dir: Path,
+    output_path: Path,
+) -> None:
+    reference_model = YOLO(str(reference_path), task="detect")
+    images = sorted(image_dir.glob("*.jpg"))
 
-for index, image in enumerate(images, start=1):
+    if not images:
+        raise FileNotFoundError(f"Nu exista imagini JPG in {image_dir}.")
 
-    pt = pytorch_model.predict(str(image), imgsz=640, verbose=False)[0]
-    onnx = onnx_model.predict(str(image), imgsz=640, verbose=False)[0]
+    rows = []
 
-    pt_boxes = pt.boxes.xyxy.cpu().numpy()
-    pt_classes = pt.boxes.cls.cpu().numpy()
+    for candidate_path in candidate_paths:
+        candidate_model = YOLO(str(candidate_path), task="detect")
+        total_matches = 0
+        total_boxes = 0
+        all_ious = []
 
-    onnx_boxes = onnx.boxes.xyxy.cpu().numpy()
-    onnx_classes = onnx.boxes.cls.cpu().numpy()
+        for index, image in enumerate(images, start=1):
+            reference = reference_model.predict(
+                str(image), imgsz=640, conf=0.25, iou=0.7, verbose=False
+            )[0]
+            candidate = candidate_model.predict(
+                str(image), imgsz=640, conf=0.25, iou=0.7, verbose=False
+            )[0]
 
-    used_onnx = set()
-    matches = []
+            reference_boxes = reference.boxes.xyxy.cpu().numpy()
+            reference_classes = reference.boxes.cls.cpu().numpy()
+            candidate_boxes = candidate.boxes.xyxy.cpu().numpy()
+            candidate_classes = candidate.boxes.cls.cpu().numpy()
+            used_candidate = set()
+            matches = []
 
-    for i, pt_box in enumerate(pt_boxes):
-        best_iou = 0
-        best_index = -1
+            for i, reference_box in enumerate(reference_boxes):
+                best_iou = 0
+                best_index = -1
 
-        for j, onnx_box in enumerate(onnx_boxes):
-            if j in used_onnx:
-                continue
+                for j, candidate_box in enumerate(candidate_boxes):
+                    if (
+                        j in used_candidate
+                        or reference_classes[i] != candidate_classes[j]
+                    ):
+                        continue
 
-            if pt_classes[i] != onnx_classes[j]:
-                continue
+                    iou = calculate_iou(reference_box, candidate_box)
+                    if iou > best_iou:
+                        best_iou = iou
+                        best_index = j
 
-            iou = calculate_iou(pt_box, onnx_box)
+                if best_iou >= 0.5:
+                    used_candidate.add(best_index)
+                    matches.append(best_iou)
 
-            if iou > best_iou:
-                best_iou = iou
-                best_index = j
+            matched = len(matches)
+            denominator = max(len(reference_boxes), len(candidate_boxes))
+            agreement = matched / denominator * 100 if denominator else 100
+            total_matches += matched
+            total_boxes += denominator
+            all_ious.extend(matches)
 
-        if best_iou >= 0.5:
-            used_onnx.add(best_index)
-            matches.append(best_iou)
+            row = [
+                image.name,
+                str(reference_path),
+                str(candidate_path),
+                len(reference_boxes),
+                len(candidate_boxes),
+                matched,
+                round(agreement, 2),
+                round(float(np.mean(matches)), 4) if matches else 0,
+            ]
+            rows.append(row)
 
-    matched = len(matches)
-    denominator = max(len(pt_boxes), len(onnx_boxes))
+            if index % 50 == 0:
+                print(f"{candidate_path}: comparate {index}/{len(images)}")
 
-    agreement = matched / denominator * 100 if denominator else 100
+        agreement_percent = total_matches / total_boxes * 100 if total_boxes else 100
+        average_iou = float(np.mean(all_ious)) if all_ious else 0
+        print(
+            f"{candidate_path}: acord cutii {agreement_percent:.2f}%, "
+            f"IoU mediu {average_iou:.4f}."
+        )
 
-    total_matches += matched
-    total_boxes += denominator
-    all_ious.extend(matches)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("w", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file)
+        writer.writerow([
+            "Image",
+            "Reference model",
+            "Candidate model",
+            "Reference boxes",
+            "Candidate boxes",
+            "Matched boxes",
+            "Agreement (%)",
+            "Average IoU",
+        ])
+        writer.writerows(rows)
 
-    rows.append([
-        image.name,
-        len(pt_boxes),
-        len(onnx_boxes),
-        matched,
-        round(agreement, 2),
-        round(np.mean(matches), 4) if matches else 0
-    ])
+    print(f"CSV: {output_path}")
 
-    if index % 50 == 0:
-        print(f"Comparate: {index}/{len(images)}")
 
-with open("results/box_comparison.csv", "w", newline="", encoding="utf-8") as file:
-    writer = csv.writer(file)
-    writer.writerow([
-        "Image",
-        "PyTorch boxes",
-        "ONNX boxes",
-        "Matched boxes",
-        "Agreement (%)",
-        "Average IoU"
-    ])
-    writer.writerows(rows)
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Compare YOLO26n bounding boxes against a reference model."
+    )
+    parser.add_argument("--reference", type=Path, default=Path("yolo26n.pt"))
+    parser.add_argument(
+        "--candidates",
+        nargs="+",
+        type=Path,
+        default=[Path("yolo26n.onnx")],
+    )
+    parser.add_argument(
+        "--image-dir", type=Path, default=Path("datasets/benchmark_images")
+    )
+    parser.add_argument(
+        "--output", type=Path, default=Path("results/box_comparison.csv")
+    )
+    args = parser.parse_args()
 
-print("\nREZULTATE")
-print(f"Matched boxes: {total_matches}")
-print(f"Total boxes: {total_boxes}")
-print(f"Agreement: {total_matches / total_boxes * 100:.2f}%")
-print(f"Average IoU: {np.mean(all_ious):.4f}" if all_ious else "No matches")
-print("CSV: results/box_comparison.csv")
+    compare(args.reference, args.candidates, args.image_dir, args.output)
+
+
+if __name__ == "__main__":
+    main()
