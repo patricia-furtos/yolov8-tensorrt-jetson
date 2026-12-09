@@ -1,0 +1,2 @@
+candidate_model,prediction_images,class_count_agreement_percent,box_comparison_images,box_agreement_percent,average_box_iou
+ONNX,500,72.2,500,91.83,0.9533

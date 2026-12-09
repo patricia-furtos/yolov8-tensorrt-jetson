@@ -32,14 +32,30 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
+## Modele și imagini de benchmark
+
+Fișierele `*.pt`, `*.onnx`, `*.engine`, `datasets/coco/` și
+`datasets/benchmark_images/` sunt excluse din Git prin `.gitignore`. Scripturile
+presupun că `yolo26n.pt`, `yolo26n.onnx` și setul de 500 de imagini există local
+în căile de mai sus. Înainte de rularea pe Jetson, asigură-te că aceste artefacte
+sunt copiate separat pe placă; arhiva completă COCO nu este necesară pentru
+scripturile de benchmark, doar directorul `datasets/benchmark_images/`.
+
+În checkout-urile curente, `yolov8n.pt` este urmărit de Git, dar este un model
+YOLOv8 vechi și nu înlocuiește `yolo26n.pt`.
+
 ## Etapa 1 - verificarea mediului
 
 ```bash
-python scripts/verify_environment.py
+python scripts/verify_environment.py --require-jetson --output results/jetson_environment.json
 python scripts/first_detection_yolo26.py
 ```
 
-Livrabile: `results/environment.json`, prima detectare și mediul verificat.
+Livrabile: `results/jetson_environment.json`, prima detecție și mediul verificat.
+Opțiunea `--output` păstrează captura existentă din `results/environment.json`.
+`--require-jetson` face comanda să eșueze explicit dacă lipsesc placa, PyTorch CUDA,
+TensorRT Python, `nvcc` sau `tegrastats`. Elimină acest flag doar pentru o captură
+informativă pe un PC.
 
 ## Etapa 2 - export și modelul de referință
 
@@ -69,6 +85,8 @@ python scripts/compare_boxes_yolo26.py --candidates yolo26n.onnx yolo26n_fp32.en
 ```
 
 Opțiunile `--reference`, `--image-dir` și `--output` permit schimbarea referinței, setului și fișierului rezultat.
+Comparațiile măsoară acordul dintre implementări, nu acuratețea față de adnotări
+COCO; scripturile nu calculează mAP, precizie sau recall.
 
 ## Etapa 4 - pipeline CUDA
 
@@ -80,6 +98,15 @@ față de pipeline-ul Ultralytics.
 Kernelurile pot fi compilate și verificate separat pe un PC cu GPU CUDA compatibil și NVCC.
 Integrarea cu TensorRT și benchmark-ul final trebuie realizate pe Jetson cu versiunile potrivite
 de JetPack. Kernelurile nu depind de PyTorch.
+
+Smoke test pentru GPU-ul Orin Nano (compute capability `sm_87`):
+
+```bash
+nvcc -arch=sm_87 tests/cuda_kernel_smoke_test.cu -o /tmp/cuda_kernel_smoke_test
+/tmp/cuda_kernel_smoke_test
+```
+
+Acest test verifică doar kernelurile izolate; nu demonstrează integrarea cu TensorRT.
 
 ## Etapa 5 - benchmark final
 

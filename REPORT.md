@@ -24,11 +24,23 @@ Aceste rezultate nu sunt benchmark-ul Jetson și nu pot demonstra speedup-ul Ten
 
 | Etapă | Stare verificată în repository | Ce mai lipsește |
 |---|---|---|
-| 1. Mediu și prima detecție | Există captura istorică `results/environment.json`; mediul PC curent cu CUDA și NVIDIA este în `results/nvidia_pc_gpu_environment.json`. | Confirmarea mediului și demonstrația pe Jetson rămân de făcut pe placă. |
-| 2. Model de referință | Există scripturile de export/test/build și rezultate comparative istorice. În checkout este `yolov8n.pt`, nu `yolo26n.pt`; modelul ONNX YOLO26n și setul fix `datasets/benchmark_images/` lipsesc. | Pregătirea artefactelor și verificarea motoarelor TensorRT FP32/FP16 pe Jetson. |
-| 3. Integrare TensorRT | Există scripturile pentru build și comparații, dar nu există motoare `.engine` în checkout. | Comparațiile TensorRT și validarea acurateței pe datasetul fix trebuie rulate după build pe Jetson. |
-| 4. Optimizare CUDA | Ambele fișiere `.cu` au fost compilate pentru `sm_75`, iar smoke testul GPU pentru preprocesare și decodare a trecut pe GTX 1660 SUPER. | Kernelurile nu sunt conectate la un executabil TensorRT/CUDA; echivalența completă și măsurătorile end-to-end rămân de făcut. NMS GPU și transferurile optimizate sunt opționale. |
-| 5. Testare și documentare | Benchmark-ul PyTorch CUDA FP32 pe PC a rulat pe cele două imagini demonstrative. Există benchmark-ul Jetson și generatorul său de raport cu CSV/grafice; RAM Jetson se măsoară prin `tegrastats`. | Benchmark-ul final TensorRT, măsurătorile RAM pe Jetson și artefactele comparative complete încă lipsesc. |
+| 1. Mediu și prima detecție | Există capturi de mediu și o imagine cu detecție. Captura Windows este CPU-only; există și rezultate istorice de pe un PC cu GTX 1660 SUPER. | Verificarea mediului și demonstrația pe Jetson rămân de făcut pe placă. |
+| 2. Model de referință | În directorul local există `yolo26n.pt`, `yolo26n.onnx` și setul fix de 500 de imagini. Există rezultate PyTorch–ONNX pe întregul set. Aceste fișiere sunt ignorate de Git și lipsesc din checkout-ul urmărit. | Copierea artefactelor pe Jetson și construirea/verificarea motoarelor TensorRT FP32 și FP16. |
+| 3. Integrare TensorRT | Există scripturi pentru build și comparații, dar nu există motoare `.engine` sau rezultate comparative TensorRT. | Build-ul, testele de detecție și validarea TensorRT față de PyTorch pe Jetson. |
+| 4. Optimizare CUDA | Kernelurile au trecut, conform testelor anterioare, smoke testul pe GTX 1660 SUPER (`sm_75`). În mediul local verificat la 8 decembrie nu există CUDA Toolkit sau GPU CUDA. | Kernelurile rămân neintegrate cu TensorRT; lipsesc validarea pe imagini reale și măsurătorile end-to-end. NMS GPU și transferurile optimizate sunt opționale. |
+| 5. Testare și documentare | Există benchmark-ul Jetson și generatorul de raport, plus benchmark-uri PC exploratorii. | Nu există încă benchmark final Jetson, măsurători RAM Jetson, sumar/grafice finale sau speedup TensorRT. |
+
+### Verificare offline (8 decembrie)
+
+Mediul `.venv` local folosește Python 3.13.7, PyTorch 2.14.1+cpu,
+Ultralytics 8.4.215 și ONNX Runtime 1.32.0 cu `CPUExecutionProvider`.
+CUDA nu este disponibilă, TensorRT și `nvcc` lipsesc. Toate scripturile Python
+au trecut compilarea sintactică.
+
+Comparațiile PyTorch–ONNX au fost executate din scripturile curente pe cele două
+imagini demonstrative, cu fișierele CSV scrise temporar: clasele și numărul
+detecțiilor au coincis în 2/2 imagini, iar IoU mediu al cutiilor a fost 0.9854.
+Acesta este un test CPU limitat la două imagini, nu validare TensorRT sau Jetson.
 
 ### Rezultate suplimentare pe GPU desktop (8 decembrie)
 
@@ -49,10 +61,10 @@ eliminarea unui caracter `W` rămas la finalul fișierului.
 
 ### Limitările dovezilor curente
 
-- `results/environment.json` rămâne captura istorică Windows/CPU; testul GPU desktop curent este descris separat în fișierul de mediu NVIDIA.
-- `results/nvidia_pc_gpu_benchmark.csv` conține doar două imagini demonstrative; setul de 500 de imagini lipsește din checkout.
+- `results/environment.json` este o captură Windows/CPU. Benchmark-ul desktop NVIDIA este o măsurătoare separată și folosește doar două imagini demonstrative.
+- `yolo26n.pt`, `yolo26n.onnx` și `datasets/benchmark_images/` sunt disponibile local, dar sunt excluse din Git prin `.gitignore`; un clone proaspăt nu le va conține. `yolov8n.pt` este urmărit, dar este un model YOLOv8 vechi și nu înlocuiește modelul YOLO26n cerut de scripturi.
 - Fișierele comparative existente sunt PyTorch vs ONNX. Nu există rezultate TensorRT curente.
-- Nu se poate construi ori valida integrarea CUDA/TensorRT aici; orice concluzie de performanță pe Jetson trebuie să provină din rularea pe placă.
+- Mediul local verificat nu are CUDA Toolkit, GPU CUDA sau TensorRT. Nu se poate construi ori valida integrarea CUDA/TensorRT aici; orice concluzie de performanță pe Jetson trebuie să provină din rularea pe placă.
 - Metrica `peak_system_ram_delta_mb` este bazată pe citiri RAM ale întregului Jetson la interval de o secundă; include activitatea altor procese și trebuie interpretată ca estimare comparativă, nu ca utilizare izolată a procesului.
 
 ## Metodologie Jetson
@@ -71,4 +83,4 @@ Memoria se colectează prin `tegrastats` ca vârf de RAM sistem peste nivelul in
 
 ## Concluzie provizorie
 
-Scripturile de test și kernelurile CUDA au fost validate separat pe GPU-ul desktop, dar modelul YOLO26n și datasetul fix de benchmark lipsesc din checkout. Pipeline-ul CUDA nu este integrat în aplicația TensorRT; rezultatele finale TensorRT și măsurătorile Jetson trebuie produse și validate pe placă. Până atunci, etapele 2–5 nu sunt completate.
+Validarea offline confirmă că modelele locale PyTorch și ONNX rulează pe imaginile demonstrative și că scripturile Python sunt sintactic valide. Modelul YOLO26n și setul fix există doar local, nu în checkout-ul Git. Kernelurile CUDA au o validare smoke anterioară pe GPU desktop, dar nu sunt integrate în TensorRT. Motoarele, măsurătorile și concluziile finale TensorRT trebuie produse și validate pe Jetson; etapele 1–5 rămân incomplete până la acea rulare.

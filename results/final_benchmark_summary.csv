@@ -1,0 +1,4 @@
+model,model_file,images,repeats,warmup,total_latency_ms,inference_latency_ms,preprocess_ms,postprocess_ms,fps_total,fps_inference,average_detections,peak_system_ram_delta_mb,speedup_vs_fp32
+PyTorch FP32,yolo26n.pt,500,3,10,56.898,36.681,3.962,6.254,17.575,27.262,1.794,474.0,1.0
+TensorRT FP16,yolo26n_fp16.engine,500,3,10,39.187,14.887,4.734,9.668,25.519,67.174,1.71,20.0,1.452
+TensorRT FP32,yolo26n_fp32.engine,500,3,10,46.591,21.684,4.771,9.166,21.463,46.117,1.712,182.0,1.221
